@@ -1,0 +1,138 @@
+import logging
+from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    MessageHandler,
+    CallbackQueryHandler,
+    ContextTypes,
+    filters,
+)
+
+TOKEN = "8896635366:AAEjKH48ctN-5Voi-gK-6DZ3a39wJrPDEJw"
+ADMIN_ID = 1529843864
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s", level=logging.INFO
+)
+logger = logging.getLogger(__name__)
+
+WELCOME_MESSAGE = """
+✨ *به Maybe Talk خوش اومدی* ✨
+
+اینجا می‌تونی مستقیم با ادمین صحبت کنی 💬
+
+از منوی پایین یه گزینه انتخاب کن 👇
+"""
+
+TOPICS = {
+    "collab": "🤝 همکاری",
+    "feedback": "💡 نظر و پیشنهاد",
+    "question": "❓ سوال",
+    "other": "💬 سایر موارد",
+}
+
+user_topics = {}
+user_last_message = {}
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    keyboard = [
+        [
+            InlineKeyboardButton("🤝 همکاری", callback_data="topic_collab"),
+            InlineKeyboardButton("💡 نظر و پیشنهاد", callback_data="topic_feedback"),
+        ],
+        [
+            InlineKeyboardButton("❓ سوال", callback_data="topic_question"),
+            InlineKeyboardButton("💬 سایر موارد", callback_data="topic_other"),
+        ],
+    ]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    await update.message.reply_text(
+        WELCOME_MESSAGE, parse_mode="Markdown", reply_markup=reply_markup
+    )
+
+async def topic_selected(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    topic_key = query.data.replace("topic_", "")
+    topic_label = TOPICS.get(topic_key, "سایر")
+    user_id = query.from_user.id
+    user_topics[user_id] = topic_label
+    await query.edit_message_text(
+        f"✅ موضوع: *{topic_label}*\n\nحالا پیامت رو بنویس، مستقیم می‌رسه به ادمین 📨",
+        parse_mode="Markdown",
+    )
+
+async def handle_user_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    user = update.effective_user
+    user_id = user.id
+    text = update.message.text
+    if user_id == ADMIN_ID:
+        return
+    topic = user_topics.get(user_id, "مشخص نشده")
+    user_last_message[user_id] = update.message.message_id
+    username = f"@{user.username}" if user.username else "بدون یوزرنیم"
+    admin_msg = (
+        f"📩 *پیام جدید*\n\n"
+        f"👤 نام: [{user.first_name}](tg://user?id={user_id})\n"
+        f"🆔 آیدی: `{user_id}`\n"
+        f"🔖 یوزرنیم: {username}\n"
+        f"📌 موضوع: {topic}\n\n"
+        f"💬 پیام:\n{text}\n\n"
+        f"↩️ برای پاسخ روی دکمه پایین بزن"
+    )
+    keyboard = [[InlineKeyboardButton(f"↩️ پاسخ به {user.first_name}", callback_data=f"reply_{user_id}")]]
+    reply_markup = InlineKeyboardMarkup(keyboard)
+    await context.bot.send_message(
+        chat_id=ADMIN_ID,
+        text=admin_msg,
+        parse_mode="Markdown",
+        reply_markup=reply_markup,
+    )
+    await update.message.reply_text("✅ پیامت ارسال شد!\nبه زودی جواب می‌گیری 🙏")
+
+async def admin_reply_button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    if query.from_user.id != ADMIN_ID:
+        await query.answer("⛔ فقط ادمین می‌تونه پاسخ بده!", show_alert=True)
+        return
+    target_user_id = int(query.data.replace("reply_", ""))
+    context.user_data["reply_to"] = target_user_id
+    await query.edit_message_reply_markup(reply_markup=None)
+    await context.bot.send_message(
+        chat_id=ADMIN_ID,
+        text=f"✏️ پیام پاسخت رو بنویس برای کاربر `{target_user_id}`:",
+        parse_mode="Markdown",
+    )
+
+async def handle_admin_reply(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    target_user_id = context.user_data.get("reply_to")
+    if not target_user_id:
+        return
+    reply_text = update.message.text
+    try:
+        await context.bot.send_message(
+            chat_id=target_user_id,
+            text=f"💌 *پاسخ از ادمین:*\n\n{reply_text}",
+            parse_mode="Markdown",
+        )
+        await update.message.reply_text("✅ پاسخ ارسال شد!")
+    except Exception as e:
+        await update.message.reply_text(f"❌ خطا در ارسال: {e}")
+    context.user_data.pop("reply_to", None)
+
+def main():
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CallbackQueryHandler(topic_selected, pattern="^topic_"))
+    app.add_handler(CallbackQueryHandler(admin_reply_button, pattern="^reply_"))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.User(ADMIN_ID), handle_admin_reply))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & ~filters.User(ADMIN_ID), handle_user_message))
+    print("🤖 Maybe Talk Bot is running...")
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
