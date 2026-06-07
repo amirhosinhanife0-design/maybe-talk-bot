@@ -1,1 +1,1 @@
-worker: python maybe_talk_bot.py
+worker: python "Maybe talk"
